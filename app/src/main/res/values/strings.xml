@@ -1,0 +1,7 @@
+<resources>
+    <string name="service_description">Определяет активное приложение по событиям смены окна для переключения между Google Wallet и Access Card. Не читает содержимое экрана и не выполняет нажатий.</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#F5F6F8</item>
+    </style>
+</resources>
