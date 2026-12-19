@@ -1,10 +1,10 @@
 package dev.oppo.nfcswitch
 
 import android.accessibilityservice.AccessibilityService
-import android.app.KeyguardManager
 import android.content.*
+import android.nfc.NfcAdapter
 import android.os.Build
-import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
@@ -17,12 +17,15 @@ class FocusService : AccessibilityService() {
     private var keyboard: String? = null
     private var launcher: String? = null
     private var registered = false
-    private fun locked() = !getSystemService(PowerManager::class.java).isInteractive ||
-        getSystemService(KeyguardManager::class.java).isDeviceLocked
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            controller.onScreen(intent.action == Intent.ACTION_SCREEN_OFF || locked())
+            if (intent.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {
+                when (intent.getIntExtra(NfcAdapter.EXTRA_ADAPTER_STATE, -1)) {
+                    NfcAdapter.STATE_ON -> controller.onAdapter(true)
+                    NfcAdapter.STATE_OFF -> controller.onAdapter(false)
+                }
+            } else controller.onScreen(intent.action == Intent.ACTION_SCREEN_OFF || lockedForSwitch())
         }
     }
 
@@ -36,12 +39,14 @@ class FocusService : AccessibilityService() {
             val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
+                addAction(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
             }
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, filter, RECEIVER_NOT_EXPORTED)
+            // These are protected system broadcasts, including the privileged NFC process.
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, filter, RECEIVER_EXPORTED)
             else registerReceiver(screen, filter)
             registered = true
         }
-        controller.onConnection(true, locked())
+        controller.onConnection(true, lockedForSwitch())
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -49,9 +54,14 @@ class FocusService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         val disappeared = event.contentChangeTypes and
             AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_DISAPPEARED != 0
+        if (!disappeared && swipingOverlay(pkg, event.className?.toString().orEmpty())) {
+            controller.onCardOverlay()
+            return
+        }
         if (appWindow(pkg, event.className?.toString().orEmpty(), keyboard, launcher,
                 event.isFullScreen, disappeared)) {
-            controller.onWindow(pkg)
+            val age = (SystemClock.uptimeMillis() - event.eventTime).coerceAtLeast(0)
+            controller.onWindow(pkg, System.currentTimeMillis() - age)
         }
     }
 

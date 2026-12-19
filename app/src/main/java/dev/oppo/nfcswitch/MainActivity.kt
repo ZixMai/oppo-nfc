@@ -2,6 +2,7 @@ package dev.oppo.nfcswitch
 
 import android.content.Intent
 import android.nfc.NfcAdapter
+import androidx.core.net.toUri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -50,13 +51,17 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = scheme) {
                 val rules by controller.prefs.collectAsStateWithLifecycle(initialValue = null)
                 var picker by rememberSaveable { mutableStateOf(false) }
+                var diagnostics by rememberSaveable { mutableStateOf(false) }
                 Surface(Modifier.fillMaxSize(), color = scheme.background) {
                     Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
                         rules?.let { current ->
                             if (picker) {
                                 BackHandler { picker = false }
                                 AppPicker(current, controller) { picker = false }
-                            } else Dashboard(current, controller, nfcOn) { picker = true }
+                            } else if (diagnostics) {
+                                BackHandler { diagnostics = false }
+                                Diagnostics(controller) { diagnostics = false }
+                            } else Dashboard(current, controller, nfcOn, { picker = true }, { diagnostics = true })
                         }
                     }
                 }
@@ -76,13 +81,15 @@ private val Mint = Color(0xFF95F2D1)
 internal val panel = RoundedCornerShape(22.dp)
 
 @Composable
-private fun Dashboard(rules: Rules, control: Controller, nfcOn: Boolean, openPicker: () -> Unit) {
+private fun Dashboard(rules: Rules, control: Controller, nfcOn: Boolean,
+                      openPicker: () -> Unit, openDiagnostics: () -> Unit) {
     val context = LocalContext.current
     val current by control.wallet.collectAsStateWithLifecycle()
     val connected by control.connected.collectAsStateWithLifecycle()
     val permitted by control.granted.collectAsStateWithLifecycle()
     val busy by control.busy.collectAsStateWithLifecycle()
     val error by control.message.collectAsStateWithLifecycle()
+    val usage by control.usageAllowed.collectAsStateWithLifecycle()
     var manual by remember { mutableStateOf<Wallet?>(null) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
     val ready = connected && permitted && rules.apps.isNotEmpty() && current != Wallet.UNKNOWN
@@ -122,12 +129,18 @@ private fun Dashboard(rules: Rules, control: Controller, nfcOn: Boolean, openPic
                 }
                 DividerLine()
                 MenuRow("Приложения", "Выбрано · ${rules.apps.size}", openPicker)
+                DividerLine()
+                MenuRow("Журнал переключений", "Открыть", openDiagnostics)
             }
         }
         Surface(shape = panel) {
             Column {
                 Option("При блокировке", "Вернуть Access Card", rules.resetOnLock) {
                     control.configure { r -> r.copy(resetOnLock = !r.resetOnLock) }
+                }
+                DividerLine()
+                Option("Вибрация", "После смены кошелька на Google Wallet", rules.vibrate) {
+                    control.configure { r -> r.copy(vibrate = !r.vibrate) }
                 }
                 DividerLine()
                 Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
@@ -151,14 +164,20 @@ private fun Dashboard(rules: Rules, control: Controller, nfcOn: Boolean, openPic
                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 })
                 DividerLine()
+                MenuRow("Статистика использования", if (usage) "Доступ есть" else "Разрешить", {
+                    val screen = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                    runCatching { context.startActivity(screen.setData("package:${context.packageName}".toUri())) }
+                        .onFailure { context.startActivity(screen.setData(null)) }
+                })
+                DividerLine()
                 MenuRow("Кошелёк по умолчанию", "Система", {
                     runCatching { context.startActivity(Intent(Settings.ACTION_NFC_PAYMENT_SETTINGS)) }
                         .onFailure { context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
                 })
             }
         }
-        Text("Служба отслеживает смену приложений без чтения содержимого окон. " +
-            "Переключение кошелька не включает и не выключает NFC.",
+        Text("Статистика нужна для резервной проверки активного приложения. " +
+            "Содержимое окон не читается. NFC включается отдельно. Версия 0.1.2",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
     if (showHelp) AlertDialog(
@@ -174,6 +193,30 @@ private fun Dashboard(rules: Rules, control: Controller, nfcOn: Boolean, openPic
             confirmButton = { TextButton({ control.manual(target); manual = null }) { Text("Выбрать") } },
             dismissButton = { TextButton({ manual = null }) { Text("Отмена") } }
         )
+    }
+}
+
+@Composable
+private fun Diagnostics(control: Controller, back: () -> Unit) {
+    val lines by control.journal.entries.collectAsStateWithLifecycle()
+    Column(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Журнал", Modifier.weight(1f), fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { control.journal.clear() }) { Text("Очистить") }
+            TextButton(back) { Text("Готово") }
+        }
+        Text("Последние 120 событий на этом телефоне. В журнале видны пакеты выбранных приложений. " +
+            "Подтверждение кошелька не означает успешную оплату.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(12.dp))
+        Surface(shape = panel, modifier = Modifier.fillMaxWidth().weight(1f)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp)) {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(if (lines.isEmpty()) "Событий пока нет" else lines.asReversed().joinToString("\n\n"),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }
 

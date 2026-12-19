@@ -29,12 +29,13 @@ class WalletDriver(private val context: Context) {
         } ?: Wallet.UNKNOWN
     }.getOrDefault(Wallet.UNKNOWN)
 
-    suspend fun switchTo(target: Wallet): Boolean {
+    suspend fun switchTo(target: Wallet, blocked: () -> Boolean = { false }): Boolean {
         val component = requireNotNull(target.component)
         if (!permitted) return false
         if (current() == target) return true
         val accepted = runCatching {
             context.packageManager.getServiceInfo(component, 0)
+            if (blocked()) return false
             Settings.Secure.putString(context.contentResolver, "nfc_payment_default_component",
                 component.flattenToString())
         }.getOrDefault(false)
